@@ -27,15 +27,27 @@
     <!-- ==================== VIEW 1: HOME / JOIN SCREEN ==================== -->
     <section id="view-home" class="view view-home">
       <div class="home-bg-glow" aria-hidden="true"></div>
+      <div class="home-suits-bg" aria-hidden="true">
+        <span class="bg-suit bs-1">♠</span>
+        <span class="bg-suit bs-2">♥</span>
+        <span class="bg-suit bs-3">♣</span>
+        <span class="bg-suit bs-4">♦</span>
+      </div>
 
       <header class="home-hero">
         <div class="brand-cards" aria-hidden="true">
           <div class="hero-card hero-card-left"><span>A</span><span class="suit-red">♥</span></div>
           <div class="hero-card hero-card-center"><span>0</span><span class="power-bolt">⚡</span></div>
-          <div class="hero-card hero-card-right"><span>7</span><span>♠</span></div>
+          <div class="hero-card hero-card-right"><span>K</span><span>♠</span></div>
         </div>
+        <div class="hero-eyebrow">PRIVATE TABLE · LIVE VOICE</div>
         <h1 class="brand-title">Least <span class="brand-slash">/</span> <span class="brand-accent">Zero Out</span></h1>
-        <p class="brand-subtitle">Fast private multiplayer card game for 2–5 players. Zero downloads. Free forever.</p>
+        <p class="brand-subtitle">Polished multiplayer card table for 2–5 players with live voice chat &amp; persistent group scoreboards.</p>
+        <div class="scoring-preview-pills">
+          <span class="sp-pill sp-win">+1 Win</span>
+          <span class="sp-pill sp-zero">0 Tie / Other</span>
+          <span class="sp-pill sp-pen">-1 All-Tie Call</span>
+        </div>
       </header>
 
       <main class="home-card">
@@ -139,6 +151,12 @@
           </div>
         </div>
 
+        <!-- Resumed Scoreboard Banner (shown when same group rejoins!) -->
+        <div id="lobby-resumed-banner" class="resumed-banner hidden">
+          <span class="resumed-icon">↺</span>
+          <span id="lobby-resumed-text">Scoreboard resumed from your previous game!</span>
+        </div>
+
         <!-- Players List -->
         <div class="card-panel">
           <div class="panel-header">
@@ -158,6 +176,13 @@
           <form id="rules-editor-form" class="rules-form hidden">
             <div class="rules-grid">
               <label class="rule-field">
+                <span>Scoring system</span>
+                <select id="rule-scoring-mode" class="mini-input">
+                  <option value="binary">+1 / 0 / -1 (Standard)</option>
+                  <option value="points">Classic Card Points</option>
+                </select>
+              </label>
+              <label class="rule-field">
                 <span>Cards per player</span>
                 <input id="rule-cards-per-player" type="number" min="3" max="10" class="mini-input" />
               </label>
@@ -173,12 +198,8 @@
                 </select>
               </label>
               <label class="rule-field">
-                <span>Wrong-call penalty</span>
-                <input id="rule-wrong-penalty" type="number" min="0" max="50" class="mini-input" />
-              </label>
-              <label class="rule-field">
                 <span>Match target (0=endless)</span>
-                <input id="rule-match-limit" type="number" min="0" max="500" step="10" class="mini-input" />
+                <input id="rule-match-limit" type="number" min="0" max="500" step="1" class="mini-input" />
               </label>
               <label class="rule-field">
                 <span>Max players</span>
@@ -196,6 +217,10 @@
                 <span>Power Card rank counts as 0</span>
               </label>
               <label class="toggle-row">
+                <input id="rule-deck-empty-end" type="checkbox" />
+                <span>End round when draw deck finishes</span>
+              </label>
+              <label class="toggle-row">
                 <input id="rule-quick-match" type="checkbox" />
                 <span>Match top discard rank without drawing</span>
               </label>
@@ -207,12 +232,10 @@
                 <input id="rule-draw-discard" type="checkbox" />
                 <span>Allow drawing from discard pile</span>
               </label>
-              <label class="toggle-row">
-                <input id="rule-tie-penalty" type="checkbox" />
-                <span>Apply penalty on tie against caller</span>
-              </label>
             </div>
             <div class="rules-save-row">
+              <button id="btn-reset-scores-lobby" class="btn btn-danger btn-xs" type="button">Reset Scores (0–0)</button>
+              <div style="flex:1"></div>
               <button id="btn-cancel-rules" class="btn btn-secondary btn-sm" type="button">Cancel</button>
               <button class="btn btn-primary btn-sm" type="submit">Save Rules</button>
             </div>
@@ -258,33 +281,36 @@
 
       <!-- Felt Table Area -->
       <main class="table-arena">
-        <div class="table-piles">
-          <!-- Power Card -->
-          <div class="pile-slot">
-            <span class="pile-label power-label">POWER = 0</span>
-            <div id="power-card-slot" class="card-slot power-slot"></div>
+        <div class="casino-table-oval">
+          <div class="table-watermark" aria-hidden="true">LEAST · ZERO OUT</div>
+          <div class="table-piles">
+            <!-- Power Card -->
+            <div class="pile-slot">
+              <span class="pile-label power-label">⚡ POWER = 0</span>
+              <div id="power-card-slot" class="card-slot power-slot"></div>
+            </div>
+
+            <!-- Draw Pile -->
+            <div class="pile-slot">
+              <span class="pile-label" id="draw-pile-label">DECK (<span id="draw-pile-count">0</span>)</span>
+              <button id="btn-draw-pile" class="deck-pile-btn" type="button" aria-label="Draw a card from the deck">
+                <div class="card-back-stack">
+                  <div class="playing-card card-back"></div>
+                </div>
+                <span class="pile-tap-hint" id="draw-tap-hint">TAP</span>
+              </button>
+            </div>
+
+            <!-- Discard Pile -->
+            <div class="pile-slot">
+              <span class="pile-label">DISCARD (<span id="discard-pile-count">0</span>)</span>
+              <div id="discard-pile-slot" class="card-slot discard-slot"></div>
+            </div>
           </div>
 
-          <!-- Draw Pile -->
-          <div class="pile-slot">
-            <span class="pile-label">DRAW (<span id="draw-pile-count">0</span>)</span>
-            <button id="btn-draw-pile" class="deck-pile-btn" type="button" aria-label="Draw a card from the deck">
-              <div class="card-back-stack">
-                <div class="playing-card card-back"></div>
-              </div>
-              <span class="pile-tap-hint" id="draw-tap-hint">TAP</span>
-            </button>
-          </div>
-
-          <!-- Discard Pile -->
-          <div class="pile-slot">
-            <span class="pile-label">DISCARD (<span id="discard-pile-count">0</span>)</span>
-            <div id="discard-pile-slot" class="card-slot discard-slot"></div>
-          </div>
+          <!-- Last action feed pill -->
+          <div id="last-action-pill" class="last-action-pill">Game ready!</div>
         </div>
-
-        <!-- Last action feed pill -->
-        <div id="last-action-pill" class="last-action-pill">Game ready!</div>
 
         <!-- Quick reactions strip -->
         <div class="quick-react-strip" aria-label="Quick reactions">
@@ -332,7 +358,8 @@
 
     <!-- ==================== MODAL: ROUND OVER / SHOWDOWN ==================== -->
     <div id="modal-round-over" class="modal-overlay hidden" role="dialog" aria-modal="true">
-      <div class="modal-card modal-wide">
+      <div id="confetti-layer" class="confetti-layer" aria-hidden="true"></div>
+      <div class="modal-card modal-wide showdown-modal">
         <div class="modal-header-center">
           <div id="round-over-tag" class="result-tag">ROUND OVER</div>
           <h2 id="round-over-title" class="result-title">Winner!</h2>
@@ -372,7 +399,8 @@
         <div class="menu-stack">
           <button id="btn-menu-copy" class="btn btn-secondary btn-block" type="button">Copy Room Code</button>
           <button id="btn-menu-share" class="btn btn-secondary btn-block" type="button">Share Invite Link</button>
-          <button id="btn-menu-reset" class="btn btn-secondary btn-block hidden" type="button">Reset Match to Lobby</button>
+          <button id="btn-menu-lobby" class="btn btn-secondary btn-block hidden" type="button">Lobby &amp; Rules (Keep Scores)</button>
+          <button id="btn-menu-reset" class="btn btn-danger btn-block hidden" type="button">Reset Scoreboard (0–0)</button>
           <button id="btn-menu-leave" class="btn btn-danger btn-block" type="button">Leave Room</button>
         </div>
       </div>
@@ -403,8 +431,14 @@
             </ul>
           </div>
           <div class="help-block">
-            <h4>Winning</h4>
-            <p>When someone calls <strong>LEAST</strong> (or empties their hand to go <strong>Zero Out</strong>), everyone's cards are revealed. The player with the <strong>lowest total score</strong> wins the round!</p>
+            <h4>Scoring (+1 / 0 / -1)</h4>
+            <ul>
+              <li><strong>Winner:</strong> <strong>+1</strong> · All others: <strong>0</strong>.</li>
+              <li><strong>Tie after LEAST (with some players):</strong> Caller gets <strong>0</strong>, tied opponent(s) get <strong>+1</strong>.</li>
+              <li><strong>Tie after LEAST (with ALL players):</strong> Caller gets <strong>-1</strong>, everybody else gets <strong>0</strong>.</li>
+              <li><strong>Deck runs out:</strong> Unique lowest gets <strong>+1</strong>; if 2+ players tie for lowest, <strong>everybody gets 0</strong>.</li>
+              <li><strong>Persistent scoreboard:</strong> When the same friends join again, your previous scores resume automatically!</li>
+            </ul>
           </div>
         </div>
       </div>

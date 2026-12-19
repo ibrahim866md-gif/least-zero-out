@@ -478,36 +478,49 @@ function handleRoomState(room) {
 function renderRulesChips(rules) {
   const op = rules.leastComparison === 'lte' ? '≤' : '<';
   const chips = [
+    rules.scoringMode === 'points' ? 'Classic Points' : '+1 / 0 / -1 Scoring',
     `${rules.cardsPerPlayer} cards dealt`,
     rules.powerCardEnabled ? 'Power Card = 0' : 'No Power Card',
     `LEAST ${op} ${rules.leastThreshold}`,
+    rules.endRoundOnDeckEmpty ? 'Deck empty ends round' : 'Reshuffle deck',
     rules.allowQuickMatchDiscard ? 'Quick match ON' : 'Quick match OFF',
     rules.allowGroupDiscard ? 'Group discard ON' : 'Single discard only',
-    rules.allowDrawFromDiscard ? 'Draw discard ON' : 'Draw deck only',
-    rules.wrongCallPenalty > 0 ? `Wrong call +${rules.wrongCallPenalty}` : 'Lowest score wins',
   ];
-  if (rules.matchPointLimit > 0) chips.push(`Match limit ${rules.matchPointLimit} pts`);
+  if (rules.allowDrawFromDiscard) chips.push('Draw discard ON');
+  if (rules.matchPointLimit > 0) chips.push(`Match target ${rules.matchPointLimit}`);
   return chips.map((c) => `<span class="rule-chip">${escapeHtml(c)}</span>`).join('');
 }
 
 function populateRulesForm(rules) {
+  if ($('rule-scoring-mode')) $('rule-scoring-mode').value = rules.scoringMode || 'binary';
   $('rule-cards-per-player').value = rules.cardsPerPlayer;
   $('rule-least-threshold').value = rules.leastThreshold;
   $('rule-least-op').value = rules.leastComparison;
-  $('rule-wrong-penalty').value = rules.wrongCallPenalty;
   $('rule-match-limit').value = rules.matchPointLimit;
   $('rule-max-players').value = String(rules.maxPlayers);
   $('rule-power-enabled').checked = Boolean(rules.powerCardEnabled);
+  if ($('rule-deck-empty-end')) $('rule-deck-empty-end').checked = Boolean(rules.endRoundOnDeckEmpty);
   $('rule-quick-match').checked = Boolean(rules.allowQuickMatchDiscard);
   $('rule-group-discard').checked = Boolean(rules.allowGroupDiscard);
   $('rule-draw-discard').checked = Boolean(rules.allowDrawFromDiscard);
-  $('rule-tie-penalty').checked = Boolean(rules.tieBreaksAgainstCaller);
 }
 
 function renderLobby(room) {
   $('lobby-room-code').textContent = room.roomCode;
   $('lobby-code-big').textContent = room.roomCode;
   $('lobby-player-count').textContent = `${room.players.length}/${room.rules.maxPlayers}`;
+
+  const resumedBanner = $('lobby-resumed-banner');
+  if (resumedBanner) {
+    const showResumed = room.scoreboardResumedFrom > 0 || room.roundNumber > 0;
+    resumedBanner.classList.toggle('hidden', !showResumed);
+    if (showResumed) {
+      $('lobby-resumed-text').textContent =
+        room.scoreboardResumedFrom > 0
+          ? `Scoreboard resumed from your previous game (${room.roundNumber} round${room.roundNumber === 1 ? '' : 's'} played)!`
+          : `Continuing match — ${room.roundNumber} round${room.roundNumber === 1 ? '' : 's'} played so far.`;
+    }
+  }
 
   const needMore = room.rules.minPlayers - room.players.length;
   $('lobby-wait-text').textContent =
@@ -594,6 +607,9 @@ function renderGame(room) {
   const opponents = room.players.filter((p) => !p.isYou);
   for (const opp of opponents) {
     const isSpeaking = appState.speakingIds.has(opp.id);
+    const scoreClass = opp.totalScore > 0 ? ' is-positive' : opp.totalScore < 0 ? ' is-negative' : '';
+    const scorePrefix = room.rules.scoringMode === 'binary' && opp.totalScore > 0 ? '+' : '';
+    const scoreSuffix = room.rules.scoringMode === 'binary' ? '' : ' pts';
     const card = document.createElement('div');
     card.className = `opp-card${opp.isTurn ? ' opp-turn' : ''}${!opp.connected ? ' opp-offline' : ''}${isSpeaking ? ' opp-speaking' : ''}`;
     card.innerHTML = `
@@ -603,7 +619,7 @@ function renderGame(room) {
       </div>
       <div class="opp-bottom">
         <span class="opp-cards-badge"><span class="mini-card-icon"></span>${opp.cardCount}</span>
-        <span class="opp-score">${opp.totalScore} pts</span>
+        <span class="opp-score${scoreClass}">${scorePrefix}${opp.totalScore}${scoreSuffix}</span>
       </div>
       ${!opp.connected ? '<span class="chip chip-offline" style="width:fit-content">Offline</span>' : ''}
     `;
@@ -634,8 +650,18 @@ function renderGame(room) {
     powerSlot.innerHTML = '<div class="empty-slot-placeholder">OFF</div>';
   }
 
-  // Draw pile
+  // Draw pile (+ low-deck tension warning)
   $('draw-pile-count').textContent = round.drawPileCount;
+  const drawLabel = $('draw-pile-label');
+  if (drawLabel) {
+    const isLow = round.drawPileCount <= 3;
+    drawLabel.classList.toggle('is-low-deck', isLow);
+    drawLabel.innerHTML = isLow
+      ? (round.drawPileCount === 0
+          ? 'DECK EMPTY!'
+          : `⚠ <span id="draw-pile-count">${round.drawPileCount}</span> LEFT!`)
+      : `DECK (<span id="draw-pile-count">${round.drawPileCount}</span>)`;
+  }
   const canDrawFromDeck = isYourTurn && round.turnStep === 'action';
   $('btn-draw-pile').disabled = !canDrawFromDeck;
   $('draw-tap-hint').classList.toggle('hidden', !canDrawFromDeck);
@@ -778,29 +804,52 @@ function updateSelectionAndActions(room) {
   leastBtn.textContent = room.canCallLeast ? `Call LEAST (${room.yourHandTotal})` : 'Call LEAST';
 }
 
+function spawnConfetti() {
+  const layer = $('confetti-layer');
+  if (!layer) return;
+  layer.innerHTML = '';
+  const colors = ['#10b981', '#34d399', '#fbbf24', '#f59e0b', '#38bdf8', '#f472b6', '#ffffff'];
+  for (let i = 0; i < 36; i++) {
+    const piece = document.createElement('div');
+    piece.className = 'confetti-piece';
+    piece.style.left = `${Math.random() * 100}%`;
+    piece.style.background = colors[i % colors.length];
+    piece.style.animationDelay = `${Math.random() * 0.45}s`;
+    piece.style.animationDuration = `${2.2 + Math.random() * 1.4}s`;
+    layer.appendChild(piece);
+  }
+  setTimeout(() => { layer.innerHTML = ''; }, 3900);
+}
+
 function renderRoundOverModal(room) {
   const res = room.round?.result;
   if (!res) return;
+  const isBinary = res.scoringMode !== 'points';
 
-  $('round-over-tag').textContent = res.reason === 'zero_out' ? '⚡ ZERO OUT!' : '🏆 LEAST CALLED!';
-  const winnerLine =
-    res.winnerNames.length > 1
-      ? `${res.winnerNames.join(' & ')} Tie!`
-      : `${res.winnerNames[0]} Wins!`;
+  if (res.reason === 'deck_empty') {
+    $('round-over-tag').textContent = '🃏 DECK FINISHED';
+  } else if (res.reason === 'zero_out') {
+    $('round-over-tag').textContent = '⚡ ZERO OUT!';
+  } else {
+    $('round-over-tag').textContent = '🏆 LEAST CALLED!';
+  }
+
+  let winnerLine = 'Round Draw — All 0!';
+  if (res.winnerNames.length > 1) {
+    winnerLine = `${res.winnerNames.join(' & ')} Win (+1)!`;
+  } else if (res.winnerNames.length === 1) {
+    winnerLine = `${res.winnerNames[0]} Wins!`;
+  } else if (res.callerCaught && isBinary) {
+    winnerLine = `All Tied! ${res.callerName} Gets -1`;
+  }
   $('round-over-title').textContent = winnerLine;
 
-  let sub =
-    res.reason === 'zero_out'
-      ? `${res.callerName} emptied their hand.`
-      : `${res.callerName} called LEAST.`;
-  if (res.callerCaught) {
-    sub += ` Penalty applied (+${room.rules.wrongCallPenalty} pts)!`;
-  }
+  let sub = res.outcomeSummary || '';
   if (res.matchEnded) {
     const matchWinners = room.players
       .filter((p) => res.matchWinnerIds.includes(p.id))
       .map((p) => p.name);
-    sub += ` Match Champion: ${matchWinners.join(' & ')}!`;
+    sub += ` · Match Champion: ${matchWinners.join(' & ')}!`;
   }
   $('round-over-subtitle').textContent = sub;
 
@@ -808,18 +857,30 @@ function renderRoundOverModal(room) {
   container.innerHTML = '';
 
   for (const row of res.scores) {
+    const isPen = isBinary && row.roundScore < 0;
+    const isWin = isBinary ? row.roundScore > 0 : row.isWinner;
+    const deltaLabel = isBinary
+      ? (row.roundScore > 0 ? `+${row.roundScore}` : `${row.roundScore}`)
+      : `+${row.roundScore} pts`;
+    const deltaClass = isBinary
+      ? (row.roundScore > 0 ? 'delta-win' : row.roundScore < 0 ? 'delta-penalty' : 'delta-zero')
+      : (row.isWinner ? 'delta-win' : 'delta-zero');
+    const totalFmt = isBinary
+      ? (row.totalScore > 0 ? `+${row.totalScore}` : `${row.totalScore}`)
+      : `${row.totalScore} pts`;
+
     const div = document.createElement('div');
-    div.className = `showdown-row${row.isWinner ? ' is-winner' : ''}`;
+    div.className = `showdown-row${isWin ? ' is-winner' : ''}${isPen ? ' is-penalty' : ''}`;
     div.innerHTML = `
       <div class="showdown-top">
         <div class="showdown-name">
-          <span>${row.isWinner ? '🏆' : '•'}</span>
+          <span>${isWin ? '🏆' : isPen ? '⚠️' : '•'}</span>
           <span>${escapeHtml(row.name)}</span>
-          ${row.penalty > 0 ? `<span class="chip chip-offline">+${row.penalty} pen</span>` : ''}
+          <span class="showdown-hand-pts">(hand: ${row.rawTotal})</span>
         </div>
         <div class="showdown-pts">
-          <div class="showdown-round-pts">+${row.roundScore} pts</div>
-          <div class="showdown-total-pts">Total: ${row.totalScore}</div>
+          <div class="score-delta-chip ${deltaClass}">${deltaLabel}</div>
+          <div class="showdown-total-pts">Scoreboard: ${totalFmt}</div>
         </div>
       </div>
       <div class="showdown-cards"></div>
@@ -835,28 +896,40 @@ function renderRoundOverModal(room) {
     container.appendChild(div);
   }
 
+  if (res.winnerIds.length > 0 && res.endedAt === appState.lastRoundEndedAt) {
+    spawnConfetti();
+  }
+
   $('btn-next-round').classList.toggle('hidden', !room.isHost);
   $('btn-round-to-lobby').classList.toggle('hidden', !room.isHost);
   $('round-over-wait').classList.toggle('hidden', room.isHost);
-  $('btn-menu-reset').classList.toggle('hidden', !room.isHost);
+  $('btn-menu-reset')?.classList.toggle('hidden', !room.isHost);
+  $('btn-menu-lobby')?.classList.toggle('hidden', !room.isHost);
 }
 
 function renderScoreboardModal() {
   const room = appState.room;
   if (!room) return;
+  const isBinary = room.rules.scoringMode !== 'points';
 
-  const sorted = [...room.players].sort((a, b) => a.totalScore - b.totalScore);
+  const sorted = [...room.players].sort((a, b) =>
+    isBinary ? b.totalScore - a.totalScore : a.totalScore - b.totalScore
+  );
   $('scoreboard-table').innerHTML = sorted
-    .map(
-      (p, i) => `
+    .map((p, i) => {
+      const formatted = isBinary
+        ? (p.totalScore > 0 ? `+${p.totalScore}` : `${p.totalScore}`)
+        : `${p.totalScore} pts`;
+      const cls = isBinary ? (p.totalScore > 0 ? 'delta-win' : p.totalScore < 0 ? 'delta-penalty' : 'delta-zero') : '';
+      return `
       <div class="score-row">
         <div class="score-row-left">
           <span>${i === 0 ? '👑' : `${i + 1}.`}</span>
           <span>${escapeHtml(p.name)}${p.isYou ? ' (You)' : ''}</span>
         </div>
-        <div class="score-row-total">${p.totalScore} pts</div>
-      </div>`
-    )
+        <div class="${isBinary ? `score-delta-chip ${cls}` : 'score-row-total'}">${formatted}</div>
+      </div>`;
+    })
     .join('');
 
   const hist = $('round-history-list');
@@ -868,8 +941,10 @@ function renderScoreboardModal() {
       .map(
         (h) => `
         <div class="history-item">
-          <strong>Round ${h.roundNumber}</strong> · ${escapeHtml(h.winnerNames.join(' & '))} won
-          (${h.reason === 'zero_out' ? 'Zero Out' : 'LEAST'}${h.powerRank ? `, Power: ${escapeHtml(h.powerRank)}` : ''})
+          <strong>Round ${h.roundNumber}</strong> · ${escapeHtml(
+            h.outcomeSummary ||
+              `${h.winnerNames.join(' & ')} won (${h.reason === 'zero_out' ? 'Zero Out' : h.reason === 'deck_empty' ? 'Deck Finished' : 'LEAST'})`
+          )}
         </div>`
       )
       .join('');
@@ -1108,21 +1183,28 @@ function init() {
   $('rules-editor-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const rules = {
+      scoringMode: $('rule-scoring-mode')?.value || 'binary',
       cardsPerPlayer: Number($('rule-cards-per-player').value),
       leastThreshold: Number($('rule-least-threshold').value),
       leastComparison: $('rule-least-op').value,
-      wrongCallPenalty: Number($('rule-wrong-penalty').value),
       matchPointLimit: Number($('rule-match-limit').value),
       maxPlayers: Number($('rule-max-players').value),
       powerCardEnabled: $('rule-power-enabled').checked,
+      endRoundOnDeckEmpty: Boolean($('rule-deck-empty-end')?.checked),
       allowQuickMatchDiscard: $('rule-quick-match').checked,
       allowGroupDiscard: $('rule-group-discard').checked,
       allowDrawFromDiscard: $('rule-draw-discard').checked,
-      tieBreaksAgainstCaller: $('rule-tie-penalty').checked,
     };
     sendMsg({ type: 'update_rules', rules });
     appState.rulesEditorOpen = false;
     $('rules-editor-form').classList.add('hidden');
+  });
+
+  $('btn-reset-scores-lobby')?.addEventListener('click', () => {
+    sendMsg({ type: 'reset_match' });
+    appState.rulesEditorOpen = false;
+    $('rules-editor-form').classList.add('hidden');
+    showToast('Scoreboard reset to 0–0.');
   });
 
   // Game actions
@@ -1166,7 +1248,8 @@ function init() {
     openModal('modal-scores');
   });
   $('btn-game-menu').addEventListener('click', () => {
-    $('btn-menu-reset').classList.toggle('hidden', !appState.room?.isHost);
+    $('btn-menu-reset')?.classList.toggle('hidden', !appState.room?.isHost);
+    $('btn-menu-lobby')?.classList.toggle('hidden', !appState.room?.isHost);
     openModal('modal-menu');
   });
   $('btn-open-help-home').addEventListener('click', () => openModal('modal-help'));
@@ -1181,9 +1264,14 @@ function init() {
     shareRoomLink();
     closeModal('modal-menu');
   });
+  $('btn-menu-lobby')?.addEventListener('click', () => {
+    sendMsg({ type: 'back_to_lobby' });
+    closeModal('modal-menu');
+  });
   $('btn-menu-reset').addEventListener('click', () => {
     sendMsg({ type: 'reset_match' });
     closeModal('modal-menu');
+    showToast('Scoreboard reset to 0–0.');
   });
   $('btn-menu-leave').addEventListener('click', () => {
     closeModal('modal-menu');
@@ -1241,7 +1329,7 @@ function init() {
   });
   $('btn-round-to-lobby').addEventListener('click', () => {
     closeModal('modal-round-over');
-    sendMsg({ type: 'reset_match' });
+    sendMsg({ type: 'back_to_lobby' });
   });
 
   // Close buttons & backdrop dismiss

@@ -46,13 +46,32 @@ export const DEFAULT_RULES = {
   leastComparison: 'lt', // 'lt' (< threshold) or 'lte' (<= threshold)
 
   // Scoring & penalties
-  wrongCallPenalty: 0, // Extra penalty if someone ties/beats the caller (0 = lowest score simply wins)
-  tieBreaksAgainstCaller: false, // If true and someone ties the caller, wrongCallPenalty applies to caller
+  // 'binary' = +1 (winner), 0 (others), caller tie with some -> caller 0 & tied opponent +1,
+  //            caller tie with ALL players -> caller -1 & others 0,
+  //            deck empty tie -> everybody 0
+  // 'points' = classic cumulative remaining card points (lowest total wins)
+  scoringMode: 'binary',
+  endRoundOnDeckEmpty: true, // When the draw pile finishes, end round & compare hands
+  wrongCallPenalty: 0, // Used only in 'points' mode if someone ties/beats the caller
+  tieBreaksAgainstCaller: false, // Used only in 'points' mode
   starterMode: 'winner', // 'winner' (prev round winner starts) or 'rotate' (next seat clockwise)
 
   // Optional match target (informational badge when reached; players can always keep playing or reset)
   matchPointLimit: 0, // 0 = endless rounds; e.g., 100 = mark match winner once someone hits 100+
 };
+
+/**
+ * Generates a canonical group key from a list of players (sorted lowercased names)
+ * so the same group of friends automatically resumes their previous scoreboard.
+ */
+export function computeGroupKey(players = []) {
+  const names = players
+    .map((p) => String(typeof p === 'string' ? p : p?.name || '').trim().toLowerCase().replace(/\s+/g, ' '))
+    .filter(Boolean)
+    .sort();
+  if (names.length < 2) return null;
+  return names.join('|');
+}
 
 export const ROOM_CODE_LENGTH = 6;
 // Excludes ambiguous characters: 0, O, 1, I
@@ -115,6 +134,12 @@ export function sanitizeRules(overrides = {}) {
   }
   if ('leastComparison' in overrides && (overrides.leastComparison === 'lt' || overrides.leastComparison === 'lte')) {
     base.leastComparison = overrides.leastComparison;
+  }
+  if ('scoringMode' in overrides && (overrides.scoringMode === 'binary' || overrides.scoringMode === 'points')) {
+    base.scoringMode = overrides.scoringMode;
+  }
+  if ('endRoundOnDeckEmpty' in overrides) {
+    base.endRoundOnDeckEmpty = Boolean(overrides.endRoundOnDeckEmpty);
   }
   if ('wrongCallPenalty' in overrides) {
     base.wrongCallPenalty = clampInt(overrides.wrongCallPenalty, 0, 50, base.wrongCallPenalty);

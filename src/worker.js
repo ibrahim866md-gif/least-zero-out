@@ -1,6 +1,8 @@
-import { generateRoomCode, normalizeRoomCode } from './config.js';
+import { computeGroupKey, generateRoomCode, normalizeRoomCode } from './config.js';
 import {
+  applyScoreboardSnapshot,
   createRoomState,
+  exportScoreboardSnapshot,
   joinOrReconnectPlayer,
   performCallLeast,
   performDiscard,
@@ -199,6 +201,24 @@ export class GameRoom {
       });
     }
 
+    // Internal: persistent scoreboard store (keyed by sorted player names)
+    if (url.pathname === '/scoreboard' && request.method === 'GET') {
+      const saved = await this.ctx.storage.get('scoreboard');
+      if (!saved) return json({ exists: false }, 404);
+      return json({ exists: true, snapshot: saved });
+    }
+
+    if (url.pathname === '/scoreboard' && request.method === 'PUT') {
+      const snapshot = await request.json();
+      await this.ctx.storage.put('scoreboard', snapshot);
+      return json({ ok: true });
+    }
+
+    if (url.pathname === '/scoreboard' && request.method === 'DELETE') {
+      await this.ctx.storage.delete('scoreboard');
+      return json({ ok: true });
+    }
+
     // WebSocket upgrade
     if (url.pathname === '/ws') {
       const code = normalizeRoomCode(url.searchParams.get('room'));
@@ -304,6 +324,61 @@ export class GameRoom {
     }
   }
 
+  getScoreboardStub(groupKey) {
+    if (!groupKey || !this.env?.GAME_ROOMS?.idFromName) return null;
+    const id = this.env.GAME_ROOMS.idFromName(`SCOREBOARD__${groupKey}`);
+    return this.env.GAME_ROOMS.get(id);
+  }
+
+  async tryResumeGroupScoreboard(st) {
+    if (!st || st.phase !== 'lobby' || st.roundNumber > 0) return false;
+    const groupKey = computeGroupKey(st.players);
+    if (!groupKey) return false;
+    const stub = this.getScoreboardStub(groupKey);
+    if (!stub) return false;
+    try {
+      const res = await stub.fetch(new Request('https://internal/scoreboard'));
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data?.exists && data.snapshot) {
+        return applyScoreboardSnapshot(st, data.snapshot);
+      }
+    } catch {
+      // Ignore scoreboard lookup errors gracefully
+    }
+    return false;
+  }
+
+  async saveGroupScoreboard(st) {
+    const snapshot = exportScoreboardSnapshot(st);
+    if (!snapshot) return;
+    const stub = this.getScoreboardStub(snapshot.groupKey);
+    if (!stub) return;
+    try {
+      await stub.fetch(
+        new Request('https://internal/scoreboard', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(snapshot),
+        })
+      );
+    } catch {
+      // Ignore save failure gracefully
+    }
+  }
+
+  async clearGroupScoreboard(st) {
+    const groupKey = computeGroupKey(st.players);
+    if (!groupKey) return;
+    const stub = this.getScoreboardStub(groupKey);
+    if (!stub) return;
+    try {
+      await stub.fetch(new Request('https://internal/scoreboard', { method: 'DELETE' }));
+    } catch {
+      // Ignore
+    }
+  }
+
   async webSocketMessage(ws, rawMessage) {
     if (typeof rawMessage !== 'string') return;
     if (rawMessage === 'ping') {
@@ -366,6 +441,9 @@ export class GameRoom {
       });
 
       this.syncConnectedFlags();
+      if (!res.reconnected && st.phase === 'lobby' && st.players.length >= 2) {
+        await this.tryResumeGroupScoreboard(st);
+      }
       await this.saveState();
 
       this.sendTo(ws, {
@@ -477,8 +555,23 @@ export class GameRoom {
       case 'skip_disconnected':
         result = performSkipDisconnected(st, playerId, msg.targetPlayerId);
         break;
+      case 'back_to_lobby': {
+        const host = st.players.find((p) => p.id === playerId);
+        if (!host || !host.isHost) {
+          result = { ok: false, error: 'Only the host can return to the lobby.' };
+        } else {
+          st.phase = 'lobby';
+          st.round = null;
+          st.players.forEach((p) => { p.hand = []; });
+          result = { ok: true };
+        }
+        break;
+      }
       case 'reset_match':
         result = resetMatch(st, playerId);
+        if (result.ok) {
+          await this.clearGroupScoreboard(st);
+        }
         break;
       case 'kick_player': {
         const host = st.players.find((p) => p.id === playerId);
@@ -517,6 +610,9 @@ export class GameRoom {
     }
 
     this.syncConnectedFlags();
+    if (st.phase === 'round_over') {
+      await this.saveGroupScoreboard(st);
+    }
     await this.saveState();
     this.broadcastState();
   }

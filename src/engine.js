@@ -1,4 +1,4 @@
-import { DEFAULT_RULES, RANKS, SUITS, sanitizeRules } from './config.js';
+import { DEFAULT_RULES, RANKS, SUITS, computeGroupKey, sanitizeRules } from './config.js';
 
 const AVATAR_COLORS = ['#10b981', '#38bdf8', '#f59e0b', '#f472b6', '#a78bfa'];
 
@@ -81,9 +81,65 @@ export function createRoomState(roomCode, ruleOverrides = {}) {
     round: null,
     lastRoundStarterIndex: -1,
     roundHistory: [],
+    scoreboardResumedFrom: 0, // > 0 when resumed from a previous game of the same players
+    groupKey: null,
     version: 1,
     events: [], // Recent public action log entries
   };
+}
+
+export function exportScoreboardSnapshot(state) {
+  const groupKey = computeGroupKey(state.players);
+  if (!groupKey) return null;
+  const scores = {};
+  for (const p of state.players) {
+    const key = p.name.trim().toLowerCase().replace(/\s+/g, ' ');
+    scores[key] = {
+      name: p.name,
+      totalScore: p.totalScore || 0,
+      roundsWon: p.roundsWon || 0,
+      lastRoundScore: p.lastRoundScore ?? null,
+    };
+  }
+  return {
+    groupKey,
+    playerNames: state.players.map((p) => p.name),
+    roundNumber: state.roundNumber || 0,
+    scores,
+    roundHistory: (state.roundHistory || []).slice(-20),
+    updatedAt: Date.now(),
+  };
+}
+
+export function applyScoreboardSnapshot(state, snapshot) {
+  if (!snapshot || !snapshot.scores || !snapshot.roundNumber) return false;
+  const expectedKey = computeGroupKey(state.players);
+  if (!expectedKey || snapshot.groupKey !== expectedKey) return false;
+
+  let applied = false;
+  for (const p of state.players) {
+    const key = p.name.trim().toLowerCase().replace(/\s+/g, ' ');
+    const saved = snapshot.scores[key];
+    if (saved) {
+      p.totalScore = Number(saved.totalScore) || 0;
+      p.roundsWon = Number(saved.roundsWon) || 0;
+      p.lastRoundScore = saved.lastRoundScore ?? null;
+      applied = true;
+    }
+  }
+  if (!applied) return false;
+
+  state.roundNumber = Number(snapshot.roundNumber) || 0;
+  state.roundHistory = Array.isArray(snapshot.roundHistory) ? snapshot.roundHistory.slice(-20) : [];
+  state.scoreboardResumedFrom = state.roundNumber;
+  state.groupKey = expectedKey;
+  pushEvent(
+    state,
+    `Resumed previous scoreboard (${state.roundNumber} round${state.roundNumber === 1 ? '' : 's'} played)!`,
+    'info'
+  );
+  touch(state);
+  return true;
 }
 
 function touch(state) {
@@ -413,6 +469,7 @@ function advanceTurn(state) {
 function finishRound(state, { callerId, reason }) {
   const { rules } = state;
   const { powerCard } = state.round;
+  const isBinary = rules.scoringMode !== 'points';
 
   const rawScores = state.players.map((p) => {
     const rawTotal = getHandTotal(p.hand, rules, powerCard);
@@ -422,7 +479,8 @@ function finishRound(state, { callerId, reason }) {
       avatarColor: p.avatarColor,
       rawTotal,
       penalty: 0,
-      roundScore: rawTotal,
+      roundScore: 0,
+      outcome: 'zero', // 'win' (+1) | 'zero' (0) | 'penalty' (-1)
       hand: p.hand.map((c) => ({
         ...c,
         value: getCardValue(c, rules, powerCard),
@@ -431,28 +489,95 @@ function finishRound(state, { callerId, reason }) {
     };
   });
 
-  // Determine lowest raw score
   const minRaw = Math.min(...rawScores.map((s) => s.rawTotal));
-  const callerScore = rawScores.find((s) => s.playerId === callerId);
+  const lowestPlayers = rawScores.filter((s) => s.rawTotal === minRaw);
+  const callerScore = callerId ? rawScores.find((s) => s.playerId === callerId) : null;
+  const allTiedAtMin = lowestPlayers.length === rawScores.length;
 
-  // Optional penalty if someone ties/beats the LEAST caller
   let callerCaught = false;
-  if (reason === 'least' && callerScore && rules.wrongCallPenalty > 0) {
-    const othersAtOrBelow = rawScores.filter(
-      (s) =>
-        s.playerId !== callerId &&
-        (rules.tieBreaksAgainstCaller ? s.rawTotal <= callerScore.rawTotal : s.rawTotal < callerScore.rawTotal)
-    );
-    if (othersAtOrBelow.length > 0) {
-      callerCaught = true;
-      callerScore.penalty = rules.wrongCallPenalty;
-      callerScore.roundScore = callerScore.rawTotal + rules.wrongCallPenalty;
-    }
-  }
+  let outcomeSummary = '';
+  let winnerIds = [];
 
-  // Final round winners = lowest roundScore
-  const minFinal = Math.min(...rawScores.map((s) => s.roundScore));
-  const winnerIds = rawScores.filter((s) => s.roundScore === minFinal).map((s) => s.playerId);
+  if (isBinary) {
+    // EXACT +1 / 0 / -1 SCORING SYSTEM:
+    // - Deck finishes (nobody called LEAST): unique lowest gets +1, everyone else 0; 2+ tie -> everybody 0
+    // - Caller called LEAST (or Zero Out):
+    //     * Caller unique lowest -> caller +1, others 0
+    //     * Caller tied with ALL players -> caller -1, everyone else 0
+    //     * Caller tied with some (not all) -> caller 0, tied other player(s) +1, rest 0
+    //     * Someone strictly lower beat caller -> lowest non-caller(s) +1, everyone else 0
+    if (reason === 'deck_empty' || !callerScore) {
+      if (lowestPlayers.length === 1) {
+        lowestPlayers[0].roundScore = 1;
+        lowestPlayers[0].outcome = 'win';
+        winnerIds = [lowestPlayers[0].playerId];
+        outcomeSummary = `Deck finished — ${lowestPlayers[0].name} had the lowest (${minRaw} pts) and earns +1!`;
+      } else {
+        winnerIds = [];
+        const tiedNames = lowestPlayers.map((s) => s.name).join(' & ');
+        outcomeSummary = `Deck finished in a tie (${tiedNames} at ${minRaw} pts) — everybody gets 0!`;
+      }
+    } else if (lowestPlayers.length === 1 && lowestPlayers[0].playerId === callerScore.playerId) {
+      // Caller is the sole winner
+      callerScore.roundScore = 1;
+      callerScore.outcome = 'win';
+      winnerIds = [callerScore.playerId];
+      outcomeSummary = `${callerScore.name} had the lowest (${minRaw} pts) and earns +1!`;
+    } else if (callerScore.rawTotal === minRaw && allTiedAtMin) {
+      // Caller tied with ALL other players -> caller gets -1, everyone else 0
+      callerCaught = true;
+      callerScore.roundScore = -1;
+      callerScore.outcome = 'penalty';
+      callerScore.penalty = -1;
+      winnerIds = [];
+      outcomeSummary = `${callerScore.name} tied with EVERY player (${minRaw} pts) — ${callerScore.name} gets -1, all others 0!`;
+    } else if (callerScore.rawTotal === minRaw) {
+      // Caller tied with some (at least one other player, NOT all players) -> caller 0, tied opponent(s) +1
+      callerCaught = true;
+      const otherTied = lowestPlayers.filter((s) => s.playerId !== callerScore.playerId);
+      for (const s of otherTied) {
+        s.roundScore = 1;
+        s.outcome = 'win';
+      }
+      winnerIds = otherTied.map((s) => s.playerId);
+      const otherNames = otherTied.map((s) => s.name).join(' & ');
+      outcomeSummary = `${callerScore.name} tied with ${otherNames} (${minRaw} pts) — ${callerScore.name} gets 0, ${otherNames} ${otherTied.length > 1 ? 'get' : 'gets'} +1!`;
+    } else {
+      // Someone strictly beat the caller
+      callerCaught = true;
+      for (const s of lowestPlayers) {
+        s.roundScore = 1;
+        s.outcome = 'win';
+      }
+      winnerIds = lowestPlayers.map((s) => s.playerId);
+      const winNames = lowestPlayers.map((s) => s.name).join(' & ');
+      outcomeSummary = `${winNames} beat ${callerScore.name} (${minRaw} vs ${callerScore.rawTotal} pts) — ${winNames} ${lowestPlayers.length > 1 ? 'get' : 'gets'} +1!`;
+    }
+  } else {
+    // Optional classic points mode (lowest cumulative points wins)
+    for (const s of rawScores) {
+      s.roundScore = s.rawTotal;
+    }
+    if (reason === 'least' && callerScore && rules.wrongCallPenalty > 0) {
+      const othersAtOrBelow = rawScores.filter(
+        (s) =>
+          s.playerId !== callerId &&
+          (rules.tieBreaksAgainstCaller ? s.rawTotal <= callerScore.rawTotal : s.rawTotal < callerScore.rawTotal)
+      );
+      if (othersAtOrBelow.length > 0) {
+        callerCaught = true;
+        callerScore.penalty = rules.wrongCallPenalty;
+        callerScore.roundScore = callerScore.rawTotal + rules.wrongCallPenalty;
+      }
+    }
+    const minFinal = Math.min(...rawScores.map((s) => s.roundScore));
+    winnerIds = rawScores.filter((s) => s.roundScore === minFinal).map((s) => s.playerId);
+    for (const s of rawScores) {
+      s.outcome = winnerIds.includes(s.playerId) ? 'win' : 'zero';
+    }
+    const winNames = rawScores.filter((s) => winnerIds.includes(s.playerId)).map((s) => s.name).join(' & ');
+    outcomeSummary = `${winNames} won Round ${state.roundNumber} with ${minFinal} pts!`;
+  }
 
   // Update cumulative totals
   for (const s of rawScores) {
@@ -468,55 +593,70 @@ function finishRound(state, { callerId, reason }) {
     }
   }
 
-  const callerName = state.players.find((p) => p.id === callerId)?.name || 'A player';
+  const callerName = callerId ? state.players.find((p) => p.id === callerId)?.name || 'A player' : 'Deck';
   const winnerNames = rawScores.filter((s) => s.isWinner).map((s) => s.name);
 
-  // Check optional match point limit
+  // Check optional match target
   let matchEnded = false;
   let matchWinnerIds = [];
-  if (rules.matchPointLimit > 0 && state.players.some((p) => p.totalScore >= rules.matchPointLimit)) {
-    matchEnded = true;
-    const bestMatchScore = Math.min(...state.players.map((p) => p.totalScore));
-    matchWinnerIds = state.players.filter((p) => p.totalScore === bestMatchScore).map((p) => p.id);
+  if (rules.matchPointLimit > 0) {
+    if (isBinary) {
+      const topScore = Math.max(...state.players.map((p) => p.totalScore));
+      if (topScore >= rules.matchPointLimit) {
+        matchEnded = true;
+        matchWinnerIds = state.players.filter((p) => p.totalScore === topScore).map((p) => p.id);
+      }
+    } else if (state.players.some((p) => p.totalScore >= rules.matchPointLimit)) {
+      matchEnded = true;
+      const bestMatchScore = Math.min(...state.players.map((p) => p.totalScore));
+      matchWinnerIds = state.players.filter((p) => p.totalScore === bestMatchScore).map((p) => p.id);
+    }
   }
+
+  const sortedScores = isBinary
+    ? rawScores.sort((a, b) => b.roundScore - a.roundScore || a.rawTotal - b.rawTotal)
+    : rawScores.sort((a, b) => a.roundScore - b.roundScore || a.rawTotal - b.rawTotal);
 
   const result = {
     roundNumber: state.roundNumber,
-    reason, // 'least' | 'zero_out'
-    callerId,
+    scoringMode: isBinary ? 'binary' : 'points',
+    reason, // 'least' | 'zero_out' | 'deck_empty'
+    callerId: callerId || null,
     callerName,
     callerCaught,
     minRaw,
-    minFinal,
     winnerIds,
     winnerNames,
+    outcomeSummary,
     matchEnded,
     matchWinnerIds,
-    scores: rawScores.sort((a, b) => a.roundScore - b.roundScore || a.rawTotal - b.rawTotal),
+    scores: sortedScores,
     powerCard,
     endedAt: Date.now(),
   };
 
   state.round.result = result;
   state.phase = 'round_over';
+  state.groupKey = computeGroupKey(state.players);
   state.roundHistory.push({
     roundNumber: state.roundNumber,
     reason,
     callerName,
     winnerNames,
+    outcomeSummary,
     powerRank: powerCard?.rank || null,
-    scores: rawScores.map((s) => ({ name: s.name, roundScore: s.roundScore, totalScore: s.totalScore })),
+    scores: sortedScores.map((s) => ({
+      name: s.name,
+      rawTotal: s.rawTotal,
+      roundScore: s.roundScore,
+      totalScore: s.totalScore,
+    })),
   });
-  if (state.roundHistory.length > 20) {
-    state.roundHistory = state.roundHistory.slice(-20);
+  if (state.roundHistory.length > 25) {
+    state.roundHistory = state.roundHistory.slice(-25);
   }
 
-  const winText =
-    winnerNames.length > 1
-      ? `${winnerNames.join(' & ')} tied for lowest (${minFinal} pts)!`
-      : `${winnerNames[0]} wins Round ${state.roundNumber} with ${minFinal} pts!`;
-  const prefix = reason === 'zero_out' ? `${callerName} went ZERO OUT!` : `${callerName} called LEAST!`;
-  pushEvent(state, `${prefix} ${winText}`, 'win');
+  pushEvent(state, outcomeSummary, 'win');
   touch(state);
 }
 
@@ -597,6 +737,11 @@ export function performQuickDiscard(state, playerId, cardIds) {
     return { ok: true, endedRound: true };
   }
 
+  if (state.rules.endRoundOnDeckEmpty && state.round.drawPile.length === 0) {
+    finishRound(state, { callerId: null, reason: 'deck_empty' });
+    return { ok: true, endedRound: true };
+  }
+
   advanceTurn(state);
   touch(state);
   return { ok: true, endedRound: false };
@@ -624,8 +769,15 @@ export function performDraw(state, playerId, source = 'deck') {
     }
     drawnCard = state.round.discardPile.pop();
   } else {
-    if (!ensureDrawPile(state)) {
-      return { ok: false, error: 'No cards left to draw.' };
+    if (state.round.drawPile.length === 0) {
+      if (state.rules.endRoundOnDeckEmpty) {
+        finishRound(state, { callerId: null, reason: 'deck_empty' });
+        return { ok: true, endedRound: true };
+      }
+      if (!ensureDrawPile(state)) {
+        finishRound(state, { callerId: null, reason: 'deck_empty' });
+        return { ok: true, endedRound: true };
+      }
     }
     drawnCard = state.round.drawPile.pop();
   }
@@ -690,6 +842,12 @@ export function performDiscard(state, playerId, cardIds) {
 
   if (current.hand.length === 0 && state.rules.autoZeroOutOnEmptyHand) {
     finishRound(state, { callerId: current.id, reason: 'zero_out' });
+    return { ok: true, endedRound: true };
+  }
+
+  // If the deck just ran out after this turn, end round immediately & compare hands!
+  if (state.rules.endRoundOnDeckEmpty && state.round.drawPile.length === 0) {
+    finishRound(state, { callerId: null, reason: 'deck_empty' });
     return { ok: true, endedRound: true };
   }
 
@@ -767,6 +925,7 @@ export function resetMatch(state, hostId) {
   state.roundNumber = 0;
   state.round = null;
   state.roundHistory = [];
+  state.scoreboardResumedFrom = 0;
   state.lastRoundStarterIndex = -1;
   state.players.forEach((p) => {
     p.hand = [];
@@ -774,7 +933,7 @@ export function resetMatch(state, hostId) {
     p.lastRoundScore = null;
     p.roundsWon = 0;
   });
-  pushEvent(state, `${host.name} reset the match back to lobby.`, 'reset');
+  pushEvent(state, `${host.name} started a fresh scoreboard (0–0).`, 'reset');
   touch(state);
   return { ok: true };
 }
@@ -841,6 +1000,7 @@ export function serializeRoomForPlayer(state, playerId) {
     version: state.version,
     phase: state.phase,
     roundNumber: state.roundNumber,
+    scoreboardResumedFrom: state.scoreboardResumedFrom || 0,
     rules: state.rules,
     youId: playerId,
     isHost: Boolean(me?.isHost),

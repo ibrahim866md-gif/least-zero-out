@@ -269,9 +269,9 @@ input, select, button {
 .view-home {
   overflow-y: auto;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
-  gap: 18px;
+  gap: 16px;
 }
 
 .home-bg-glow {
@@ -2189,6 +2189,40 @@ input, select, button {
 
 .player-hand .playing-card:hover:not(.is-selected) {
   transform: translateY(-7px);
+}
+
+/* Short viewport polish (Android landscape / small laptop windows) */
+@media (max-height: 700px) {
+  .table-arena {
+    gap: 8px;
+    padding: 6px 10px;
+    overflow-y: auto;
+    justify-content: safe center;
+  }
+  .casino-table-oval {
+    padding: 16px 16px 12px;
+    gap: 8px;
+  }
+  .hand-dock {
+    padding: 6px 10px max(8px, env(safe-area-inset-bottom));
+    gap: 5px;
+  }
+  .player-hand {
+    min-height: 118px;
+    padding: 14px 10px 6px;
+  }
+  .playing-card, .card-slot, .deck-pile-btn, .empty-slot-placeholder {
+    width: 68px;
+    height: 98px;
+  }
+  .action-btn {
+    min-height: 44px;
+  }
+}
+
+/* Also fix slight overlap of tiny label on home hero */
+.home-hero {
+  flex-shrink: 0;
 }
 
 /* Desktop polish */

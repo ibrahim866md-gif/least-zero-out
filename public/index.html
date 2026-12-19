@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#07111f" />
+  <meta name="description" content="Play Least / Zero Out online with 2–5 friends in private rooms. Free, mobile-friendly, real-time multiplayer." />
+  <link rel="manifest" href="/manifest.json" />
+  <title>Least / Zero Out — Online Card Game</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+
+    <!-- Connection banner -->
+    <div id="conn-banner" class="conn-banner hidden" role="status" aria-live="polite">
+      <span class="conn-dot"></span>
+      <span id="conn-banner-text">Reconnecting to room…</span>
+    </div>
+
+    <!-- Toast notification -->
+    <div id="toast" class="toast hidden" role="alert" aria-live="assertive"></div>
+
+    <!-- ==================== VIEW 1: HOME / JOIN SCREEN ==================== -->
+    <section id="view-home" class="view view-home">
+      <div class="home-bg-glow" aria-hidden="true"></div>
+
+      <header class="home-hero">
+        <div class="brand-cards" aria-hidden="true">
+          <div class="hero-card hero-card-left"><span>A</span><span class="suit-red">♥</span></div>
+          <div class="hero-card hero-card-center"><span>0</span><span class="power-bolt">⚡</span></div>
+          <div class="hero-card hero-card-right"><span>7</span><span>♠</span></div>
+        </div>
+        <h1 class="brand-title">Least <span class="brand-slash">/</span> <span class="brand-accent">Zero Out</span></h1>
+        <p class="brand-subtitle">Fast private multiplayer card game for 2–5 players. Zero downloads. Free forever.</p>
+      </header>
+
+      <main class="home-card">
+        <div class="field-group">
+          <label for="player-name-input" class="field-label">Your Display Name</label>
+          <input
+            id="player-name-input"
+            type="text"
+            maxlength="18"
+            placeholder="e.g. Ibrahim"
+            autocomplete="nickname"
+            class="text-input"
+          />
+        </div>
+
+        <div class="home-tabs" role="tablist">
+          <button id="tab-create" class="home-tab active" role="tab" aria-selected="true" type="button">Create Room</button>
+          <button id="tab-join" class="home-tab" role="tab" aria-selected="false" type="button">Join with Code</button>
+        </div>
+
+        <div id="panel-create" class="tab-panel">
+          <p class="panel-hint">Start a private table, customize rules if you want, and share the 6-character code with friends.</p>
+          <button id="btn-create-room" class="btn btn-primary btn-xl btn-block" type="button">
+            <span>Create Private Room</span>
+          </button>
+        </div>
+
+        <div id="panel-join" class="tab-panel hidden">
+          <div class="field-group">
+            <label for="room-code-input" class="field-label">Room Code</label>
+            <input
+              id="room-code-input"
+              type="text"
+              maxlength="6"
+              placeholder="ABC234"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              class="text-input code-input"
+            />
+          </div>
+          <button id="btn-join-room" class="btn btn-primary btn-xl btn-block" type="button">
+            <span>Join Room</span>
+          </button>
+        </div>
+
+        <div id="resume-box" class="resume-box hidden">
+          <div class="resume-info">
+            <span class="resume-label">Recent Room</span>
+            <strong id="resume-room-code">------</strong>
+          </div>
+          <button id="btn-resume-room" class="btn btn-secondary btn-sm" type="button">Rejoin</button>
+        </div>
+
+        <div class="home-footer-actions">
+          <button id="btn-open-help-home" class="link-btn" type="button">How to Play</button>
+          <span class="dot-sep">•</span>
+          <span class="pill-note">2–5 Players</span>
+          <span class="dot-sep">•</span>
+          <span class="pill-note">Mobile Ready</span>
+        </div>
+      </main>
+    </section>
+
+    <!-- ==================== VIEW 2: LOBBY ==================== -->
+    <section id="view-lobby" class="view view-lobby hidden">
+      <header class="topbar">
+        <button id="btn-lobby-leave" class="icon-btn" type="button" title="Leave room" aria-label="Leave room">←</button>
+        <div class="topbar-center">
+          <span class="topbar-label">Private Room</span>
+          <span id="lobby-room-code" class="topbar-code">------</span>
+        </div>
+        <button id="btn-lobby-help" class="icon-btn" type="button" title="Rules" aria-label="Rules">?</button>
+      </header>
+
+      <main class="lobby-body">
+        <!-- Share Code Card -->
+        <div class="card-panel share-panel">
+          <div class="share-code-wrap">
+            <span class="muted-label">Share This Room Code</span>
+            <div id="lobby-code-big" class="big-room-code">------</div>
+          </div>
+          <div class="share-actions">
+            <button id="btn-copy-code" class="btn btn-secondary" type="button">Copy Code</button>
+            <button id="btn-share-link" class="btn btn-primary" type="button">Share Link</button>
+          </div>
+        </div>
+
+        <!-- Live Voice Call & Chat Strip -->
+        <div class="card-panel comms-bar-panel">
+          <div class="comms-bar">
+            <div class="comms-voice-group">
+              <button id="btn-lobby-voice-join" class="btn btn-ghost btn-sm" type="button">📞 Join Voice</button>
+              <button id="btn-lobby-voice-mute" class="btn btn-secondary btn-sm hidden" type="button">🎙 Mute</button>
+              <button id="btn-lobby-voice-leave" class="btn btn-danger btn-sm hidden" type="button">End</button>
+              <span id="lobby-voice-count" class="voice-count-pill hidden">0 in call</span>
+            </div>
+            <button id="btn-lobby-chat" class="btn btn-secondary btn-sm chat-open-btn" type="button">
+              💬 Chat <span id="lobby-chat-badge" class="unread-badge hidden">0</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Players List -->
+        <div class="card-panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Players <span id="lobby-player-count" class="count-badge">0/5</span></h2>
+            <span id="lobby-wait-text" class="muted-label">Need at least 2</span>
+          </div>
+          <ul id="lobby-players-list" class="player-list"></ul>
+        </div>
+
+        <!-- Configurable Rules Summary / Editor -->
+        <div class="card-panel">
+          <div class="panel-header">
+            <h2 class="panel-title">House Rules</h2>
+            <button id="btn-toggle-rules-edit" class="btn btn-ghost btn-xs hidden" type="button">Customize</button>
+          </div>
+          <div id="lobby-rules-summary" class="rules-chips"></div>
+          <form id="rules-editor-form" class="rules-form hidden">
+            <div class="rules-grid">
+              <label class="rule-field">
+                <span>Cards per player</span>
+                <input id="rule-cards-per-player" type="number" min="3" max="10" class="mini-input" />
+              </label>
+              <label class="rule-field">
+                <span>LEAST threshold</span>
+                <input id="rule-least-threshold" type="number" min="1" max="25" class="mini-input" />
+              </label>
+              <label class="rule-field">
+                <span>LEAST check</span>
+                <select id="rule-least-op" class="mini-input">
+                  <option value="lt">Below (&lt;)</option>
+                  <option value="lte">At or below (≤)</option>
+                </select>
+              </label>
+              <label class="rule-field">
+                <span>Wrong-call penalty</span>
+                <input id="rule-wrong-penalty" type="number" min="0" max="50" class="mini-input" />
+              </label>
+              <label class="rule-field">
+                <span>Match target (0=endless)</span>
+                <input id="rule-match-limit" type="number" min="0" max="500" step="10" class="mini-input" />
+              </label>
+              <label class="rule-field">
+                <span>Max players</span>
+                <select id="rule-max-players" class="mini-input">
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                </select>
+              </label>
+            </div>
+            <div class="rules-toggles">
+              <label class="toggle-row">
+                <input id="rule-power-enabled" type="checkbox" />
+                <span>Power Card rank counts as 0</span>
+              </label>
+              <label class="toggle-row">
+                <input id="rule-quick-match" type="checkbox" />
+                <span>Match top discard rank without drawing</span>
+              </label>
+              <label class="toggle-row">
+                <input id="rule-group-discard" type="checkbox" />
+                <span>Allow discarding rank groups (2+ same rank)</span>
+              </label>
+              <label class="toggle-row">
+                <input id="rule-draw-discard" type="checkbox" />
+                <span>Allow drawing from discard pile</span>
+              </label>
+              <label class="toggle-row">
+                <input id="rule-tie-penalty" type="checkbox" />
+                <span>Apply penalty on tie against caller</span>
+              </label>
+            </div>
+            <div class="rules-save-row">
+              <button id="btn-cancel-rules" class="btn btn-secondary btn-sm" type="button">Cancel</button>
+              <button class="btn btn-primary btn-sm" type="submit">Save Rules</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Start Button -->
+        <div class="lobby-cta">
+          <button id="btn-start-game" class="btn btn-primary btn-xl btn-block hidden" type="button" disabled>
+            Start Game
+          </button>
+          <div id="guest-waiting-pill" class="waiting-pill hidden">
+            Waiting for host to start the round…
+          </div>
+        </div>
+      </main>
+    </section>
+
+    <!-- ==================== VIEW 3: GAME TABLE ==================== -->
+    <section id="view-game" class="view view-game hidden">
+      <!-- Top compact bar -->
+      <header class="game-topbar">
+        <div class="game-meta">
+          <span class="badge-room" id="game-room-code">------</span>
+          <span class="badge-round" id="game-round-badge">R1</span>
+        </div>
+        <div id="turn-banner" class="turn-banner">Waiting…</div>
+        <div class="game-topbar-actions">
+          <button id="btn-game-voice" class="icon-btn icon-btn-sm voice-toggle-btn" type="button" title="Join live voice call" aria-label="Voice call">📞</button>
+          <button id="btn-game-mute" class="icon-btn icon-btn-sm hidden" type="button" title="Mute/Unmute mic" aria-label="Mute microphone">🎙</button>
+          <button id="btn-game-chat" class="icon-btn icon-btn-sm chat-icon-btn" type="button" title="Chat & reactions" aria-label="Chat">
+            💬<span id="game-chat-badge" class="unread-dot hidden"></span>
+          </button>
+          <button id="btn-toggle-sound" class="icon-btn icon-btn-sm" type="button" title="Sound on/off" aria-label="Sound">🔊</button>
+          <button id="btn-open-scores" class="icon-btn icon-btn-sm" type="button" title="Scoreboard" aria-label="Scoreboard">🏆</button>
+          <button id="btn-game-help" class="icon-btn icon-btn-sm" type="button" title="How to play" aria-label="Help">?</button>
+          <button id="btn-game-menu" class="icon-btn icon-btn-sm" type="button" title="Room menu" aria-label="Menu">⋯</button>
+        </div>
+      </header>
+
+      <!-- Opponents strip -->
+      <div id="opponents-strip" class="opponents-strip" aria-label="Opponents"></div>
+
+      <!-- Felt Table Area -->
+      <main class="table-arena">
+        <div class="table-piles">
+          <!-- Power Card -->
+          <div class="pile-slot">
+            <span class="pile-label power-label">POWER = 0</span>
+            <div id="power-card-slot" class="card-slot power-slot"></div>
+          </div>
+
+          <!-- Draw Pile -->
+          <div class="pile-slot">
+            <span class="pile-label">DRAW (<span id="draw-pile-count">0</span>)</span>
+            <button id="btn-draw-pile" class="deck-pile-btn" type="button" aria-label="Draw a card from the deck">
+              <div class="card-back-stack">
+                <div class="playing-card card-back"></div>
+              </div>
+              <span class="pile-tap-hint" id="draw-tap-hint">TAP</span>
+            </button>
+          </div>
+
+          <!-- Discard Pile -->
+          <div class="pile-slot">
+            <span class="pile-label">DISCARD (<span id="discard-pile-count">0</span>)</span>
+            <div id="discard-pile-slot" class="card-slot discard-slot"></div>
+          </div>
+        </div>
+
+        <!-- Last action feed pill -->
+        <div id="last-action-pill" class="last-action-pill">Game ready!</div>
+
+        <!-- Quick reactions strip -->
+        <div class="quick-react-strip" aria-label="Quick reactions">
+          <button class="react-chip" type="button" data-reaction="😂">😂</button>
+          <button class="react-chip" type="button" data-reaction="🔥">🔥</button>
+          <button class="react-chip" type="button" data-reaction="😱">😱</button>
+          <button class="react-chip" type="button" data-reaction="👏">👏</button>
+          <button class="react-chip" type="button" data-reaction="Nice!">Nice!</button>
+          <button class="react-chip" type="button" data-reaction="Hurry!">Hurry!</button>
+        </div>
+
+        <!-- Floating reactions layer -->
+        <div id="reaction-float-layer" class="reaction-float-layer" aria-hidden="true"></div>
+      </main>
+
+      <!-- Player Hand Dock (mobile thumb-friendly!) -->
+      <footer class="hand-dock">
+        <div class="hand-status-row">
+          <div class="hand-score-wrap">
+            <span class="hand-score-label">Your Total</span>
+            <span id="your-hand-total" class="hand-score-value">0</span>
+            <span id="least-target-hint" class="least-hint">(&lt; 7 for LEAST)</span>
+          </div>
+          <div id="selection-status" class="selection-status">Tap cards to select</div>
+        </div>
+
+        <div id="player-hand" class="player-hand" aria-label="Your cards"></div>
+
+        <div id="action-bar" class="action-bar">
+          <button id="btn-action-draw" class="btn btn-primary action-btn" type="button">
+            Draw Card
+          </button>
+          <button id="btn-action-quick-match" class="btn btn-teal action-btn hidden" type="button">
+            Match Without Drawing
+          </button>
+          <button id="btn-action-discard" class="btn btn-primary action-btn hidden" type="button">
+            Discard Selected
+          </button>
+          <button id="btn-action-least" class="btn btn-gold action-btn" type="button" disabled>
+            Call LEAST
+          </button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ==================== MODAL: ROUND OVER / SHOWDOWN ==================== -->
+    <div id="modal-round-over" class="modal-overlay hidden" role="dialog" aria-modal="true">
+      <div class="modal-card modal-wide">
+        <div class="modal-header-center">
+          <div id="round-over-tag" class="result-tag">ROUND OVER</div>
+          <h2 id="round-over-title" class="result-title">Winner!</h2>
+          <p id="round-over-subtitle" class="result-subtitle"></p>
+        </div>
+
+        <div id="round-over-scores" class="showdown-list"></div>
+
+        <div class="modal-actions">
+          <button id="btn-next-round" class="btn btn-primary btn-lg hidden" type="button">Start Next Round</button>
+          <div id="round-over-wait" class="waiting-pill hidden">Waiting for host to deal next round…</div>
+          <button id="btn-round-to-lobby" class="btn btn-secondary btn-sm hidden" type="button">Lobby &amp; Rules</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: SCOREBOARD ==================== -->
+    <div id="modal-scores" class="modal-overlay hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Scoreboard</h3>
+          <button class="icon-btn icon-btn-sm" data-close-modal="modal-scores" type="button">✕</button>
+        </div>
+        <div id="scoreboard-table" class="scoreboard-table"></div>
+        <h4 class="history-title">Round History</h4>
+        <div id="round-history-list" class="history-list"></div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: ROOM MENU ==================== -->
+    <div id="modal-menu" class="modal-overlay hidden" role="dialog" aria-modal="true">
+      <div class="modal-card modal-narrow">
+        <div class="modal-header">
+          <h3>Room Menu</h3>
+          <button class="icon-btn icon-btn-sm" data-close-modal="modal-menu" type="button">✕</button>
+        </div>
+        <div class="menu-stack">
+          <button id="btn-menu-copy" class="btn btn-secondary btn-block" type="button">Copy Room Code</button>
+          <button id="btn-menu-share" class="btn btn-secondary btn-block" type="button">Share Invite Link</button>
+          <button id="btn-menu-reset" class="btn btn-secondary btn-block hidden" type="button">Reset Match to Lobby</button>
+          <button id="btn-menu-leave" class="btn btn-danger btn-block" type="button">Leave Room</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: HOW TO PLAY ==================== -->
+    <div id="modal-help" class="modal-overlay hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>How to Play Least / Zero Out</h3>
+          <button class="icon-btn icon-btn-sm" data-close-modal="modal-help" type="button">✕</button>
+        </div>
+        <div class="help-content">
+          <div class="help-block">
+            <h4>Card Values</h4>
+            <p><strong>Ace = 1</strong> · <strong>2–10 = Face value</strong> · <strong>Jack = 11</strong> · <strong>Queen = 12</strong> · <strong>King = 13</strong>.</p>
+          </div>
+          <div class="help-block">
+            <h4>Power Card (= 0 Points)</h4>
+            <p>One card is flipped face-up as the <strong>Power Card</strong> at the start of every round. Every card sharing that rank counts as <strong>0 points</strong> (marked with a golden ⚡ badge).</p>
+          </div>
+          <div class="help-block">
+            <h4>On Your Turn</h4>
+            <ul>
+              <li><strong>Option A — Match without drawing:</strong> If you hold a card with the same rank as the top discard card, select it and tap <em>Match Without Drawing</em>. Your turn ends right away!</li>
+              <li><strong>Option B — Draw &amp; Discard:</strong> Tap <em>Draw Card</em> (or tap the draw pile). Then select <strong>one card</strong> or a <strong>group of cards with the same rank</strong> and tap <em>Discard Selected</em>.</li>
+              <li><strong>Option C — Call LEAST:</strong> Before drawing, if your total hand points are <strong>below 7</strong> (default), tap <em>Call LEAST</em> to end the round immediately!</li>
+            </ul>
+          </div>
+          <div class="help-block">
+            <h4>Winning</h4>
+            <p>When someone calls <strong>LEAST</strong> (or empties their hand to go <strong>Zero Out</strong>), everyone's cards are revealed. The player with the <strong>lowest total score</strong> wins the round!</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: LIVE CHAT & VOICE ==================== -->
+    <div id="modal-chat" class="modal-overlay hidden" role="dialog" aria-modal="true">
+      <div class="modal-card chat-modal">
+        <div class="modal-header">
+          <h3>Room Chat &amp; Call</h3>
+          <button class="icon-btn icon-btn-sm" data-close-modal="modal-chat" type="button">✕</button>
+        </div>
+
+        <div class="chat-voice-box">
+          <div class="chat-voice-info">
+            <span id="chat-voice-status" class="voice-status-text">Voice call off</span>
+          </div>
+          <div class="chat-voice-actions">
+            <button id="btn-chat-voice-join" class="btn btn-primary btn-xs" type="button">Join Call</button>
+            <button id="btn-chat-voice-mute" class="btn btn-secondary btn-xs hidden" type="button">Mute</button>
+            <button id="btn-chat-voice-leave" class="btn btn-danger btn-xs hidden" type="button">Leave</button>
+          </div>
+        </div>
+
+        <div class="chat-quick-row">
+          <button class="react-chip" type="button" data-reaction="😂">😂</button>
+          <button class="react-chip" type="button" data-reaction="🔥">🔥</button>
+          <button class="react-chip" type="button" data-reaction="😱">😱</button>
+          <button class="react-chip" type="button" data-reaction="👏">👏</button>
+          <button class="react-chip" type="button" data-reaction="⚡">⚡</button>
+          <button class="react-chip" type="button" data-reaction="GG!">GG!</button>
+        </div>
+
+        <div id="chat-messages" class="chat-messages">
+          <div class="chat-empty">No messages yet. Say hi to your table!</div>
+        </div>
+
+        <form id="chat-form" class="chat-form">
+          <input
+            id="chat-input"
+            type="text"
+            maxlength="180"
+            placeholder="Message room…"
+            autocomplete="off"
+            class="text-input chat-input"
+          />
+          <button class="btn btn-primary btn-sm" type="submit">Send</button>
+        </form>
+      </div>
+    </div>
+
+  </div>
+
+  <script type="module" src="/cards.js"></script>
+  <script type="module" src="/voice.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

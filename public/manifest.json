@@ -1,0 +1,10 @@
+{
+  "name": "Least / Zero Out",
+  "short_name": "Least",
+  "description": "Free real-time online multiplayer Least / Zero Out card game for 2 to 5 players.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07111f",
+  "theme_color": "#10b981",
+  "orientation": "any"
+}

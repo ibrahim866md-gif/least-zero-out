@@ -1,0 +1,24 @@
+name = "least-zero-out"
+main = "src/worker.js"
+compatibility_date = "2026-01-01"
+
+# Static frontend served FREE directly from Cloudflare's edge (unlimited requests)
+# Static files do NOT consume Worker invocations unless routed to /api or /ws.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/ws"]
+
+# Authoritative per-room multiplayer server (SQLite-backed Durable Objects are FREE!)
+[durable_objects]
+bindings = [
+  { name = "GAME_ROOMS", class_name = "GameRoom" }
+]
+
+# Required on Cloudflare Workers Free tier (must use new_sqlite_classes, NOT new_classes)
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameRoom"]
+
+[observability]
+enabled = true

@@ -1,0 +1,21 @@
+{
+  "name": "least-zero-out",
+  "version": "1.0.0",
+  "description": "Free real-time multiplayer card game (Least / Zero Out) built with Cloudflare Workers, SQLite Durable Objects, and a zero-dependency local Node.js server.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/engine.test.js test/multiplayer.test.js test/worker.test.js",
+    "test:unit": "node --test test/engine.test.js",
+    "test:multiplayer": "node --test test/multiplayer.test.js",
+    "dev:cf": "wrangler dev",
+    "deploy:cf": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.176.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

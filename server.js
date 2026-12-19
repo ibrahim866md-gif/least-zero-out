@@ -13,9 +13,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { generateRoomCode, normalizeRoomCode } from './src/config.js';
+import { computeGroupKey, generateRoomCode, normalizeRoomCode } from './src/config.js';
 import {
+  applyScoreboardSnapshot,
   createRoomState,
+  exportScoreboardSnapshot,
   joinOrReconnectPlayer,
   performCallLeast,
   performDiscard,
@@ -49,7 +51,33 @@ const MIME_TYPES = {
 
 // In-memory room store: Map<roomCode, { state, clients: Set<WsClient>, chatMessages: Array }>
 const ALLOWED_REACTIONS = new Set(['😂', '🔥', '😱', '👏', '⚡', '😎', 'Nice!', 'Hurry!', 'GG!']);
+const SCOREBOARDS_FILE = path.join(__dirname, 'scoreboards.json');
 const rooms = new Map();
+const groupScoreboards = new Map();
+
+function loadScoreboardsFromDisk() {
+  try {
+    if (fs.existsSync(SCOREBOARDS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SCOREBOARDS_FILE, 'utf8'));
+      for (const [k, v] of Object.entries(parsed || {})) {
+        groupScoreboards.set(k, v);
+      }
+    }
+  } catch {
+    // Start fresh if corrupted
+  }
+}
+
+function saveScoreboardsToDisk() {
+  try {
+    const obj = Object.fromEntries(groupScoreboards.entries());
+    fs.writeFileSync(SCOREBOARDS_FILE, JSON.stringify(obj, null, 2), 'utf8');
+  } catch {
+    // Ignore disk write issues
+  }
+}
+
+loadScoreboardsFromDisk();
 
 function getOrCreateRoom(code, ruleOverrides = {}) {
   let room = rooms.get(code);
@@ -311,6 +339,12 @@ function handleClientMessage(room, client, raw) {
     client.playerId = res.player.id;
     client.inVoice = false;
     client.muted = false;
+    if (!res.reconnected && st.phase === 'lobby' && st.roundNumber === 0 && st.players.length >= 2) {
+      const gKey = computeGroupKey(st.players);
+      if (gKey && groupScoreboards.has(gKey)) {
+        applyScoreboardSnapshot(st, groupScoreboards.get(gKey));
+      }
+    }
     client.send({
       type: 'joined',
       roomCode: st.roomCode,
@@ -421,9 +455,27 @@ function handleClientMessage(room, client, raw) {
     case 'skip_disconnected':
       result = performSkipDisconnected(st, playerId, msg.targetPlayerId);
       break;
-    case 'reset_match':
-      result = resetMatch(st, playerId);
+    case 'back_to_lobby': {
+      const host = st.players.find((p) => p.id === playerId);
+      if (!host || !host.isHost) {
+        result = { ok: false, error: 'Only the host can return to the lobby.' };
+      } else {
+        st.phase = 'lobby';
+        st.round = null;
+        st.players.forEach((p) => { p.hand = []; });
+        result = { ok: true };
+      }
       break;
+    }
+    case 'reset_match': {
+      const gKey = computeGroupKey(st.players);
+      result = resetMatch(st, playerId);
+      if (result.ok && gKey) {
+        groupScoreboards.delete(gKey);
+        saveScoreboardsToDisk();
+      }
+      break;
+    }
     case 'kick_player': {
       const host = st.players.find((p) => p.id === playerId);
       if (!host || !host.isHost) {
@@ -458,6 +510,14 @@ function handleClientMessage(room, client, raw) {
   if (!result.ok) {
     client.send({ type: 'error', message: result.error });
     return;
+  }
+
+  if (st.phase === 'round_over') {
+    const snap = exportScoreboardSnapshot(st);
+    if (snap) {
+      groupScoreboards.set(snap.groupKey, snap);
+      saveScoreboardsToDisk();
+    }
   }
 
   broadcastRoom(room);
